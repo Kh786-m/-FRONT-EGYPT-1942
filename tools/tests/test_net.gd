@@ -44,8 +44,8 @@ func _ready():
 			role = a.substr(7)
 	game = load("res://scenes/main.tscn").instantiate()
 	add_child(game)
-	net = game.net
 	await frames(5)
+	# Net is created lazily when the LAN lobby opens (solo never touches it).
 	if role == "host":
 		await _host()
 	else:
@@ -67,8 +67,9 @@ func _aim_at(from: Vector3, target: Vector3) -> void:
 
 func _host() -> void:
 	game.open_lan_panel()
+	net = game.net
 	check(game.lan_panel.visible and game.lan_panel.get_node_or_null("VBoxContainer") != null or game.lan_panel.visible, "LAN lobby panel opens from the menu")
-	check(net.host("Host") == OK and net.is_server(), "ENet server listening on UDP %d" % net.PORT)
+	check(net != null and net.host("Host") == OK and net.is_server(), "ENet server listening on UDP %d" % net.PORT)
 	await secs(1.2)
 	check(net.stats["broadcasts"] >= 1, "host announces itself by UDP broadcast (%d)" % net.stats["broadcasts"])
 	var joined: bool = await until(func(): return net.players.size() >= 2, 45.0)
@@ -165,7 +166,8 @@ func _host() -> void:
 # ------------------------------------------------------------------ client
 func _client() -> void:
 	game.open_lan_panel()
-	var found: bool = await until(func(): return not net.hosts.is_empty(), 20.0)
+	net = game.net
+	var found: bool = await until(func(): return net != null and not net.hosts.is_empty(), 20.0)
 	check(found, "host discovered by UDP broadcast (%s)" % [net.hosts.keys()])
 	if not found:
 		return

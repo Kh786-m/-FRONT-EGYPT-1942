@@ -162,6 +162,7 @@ var lan_status: Label
 var lan_players: Label
 var lan_hosts: VBoxContainer
 var lan_start: Button
+var intro_layout: Control
 
 
 func _ready() -> void:
@@ -170,11 +171,8 @@ func _ready() -> void:
 	audio = AudioScript.new()
 	audio.name = "Audio"
 	add_child(audio)
-	net = NetScript.new()
-	net.name = "Net"
-	net.game = self
-	add_child(net)
 	quality = G.load_quality()
+	_apply_fullscreen()
 	_create_world()
 	_create_egyptian_life()
 	_build_nav()
@@ -215,6 +213,40 @@ func player_callsign() -> String:
 ## Extra targets for the bots (remote LAN players' bodies on the host).
 func net_targets() -> Array:
 	return net.bot_targets() if net != null and net.is_server() and net.in_match else []
+
+
+## Build the LAN node only when the player opens the multiplayer lobby. Solo never opens
+## a socket, starts UDP discovery, or touches the multiplayer peer (so it works with
+## Wi-Fi off / airplane mode, and Android will not prompt for a network permission just
+## because the menu is up).
+func _ensure_net() -> Node:
+	if net != null:
+		return net
+	net = NetScript.new()
+	net.name = "Net"
+	net.game = self
+	add_child(net)
+	if lan_panel != null:
+		if not net.lobby_changed.is_connected(_refresh_lan):
+			net.lobby_changed.connect(_refresh_lan)
+		if not net.hosts_changed.is_connected(_refresh_lan_hosts):
+			net.hosts_changed.connect(_refresh_lan_hosts)
+		if not net.status_changed.is_connected(_on_net_status):
+			net.status_changed.connect(_on_net_status)
+	return net
+
+
+func _on_net_status(t: String) -> void:
+	if lan_status != null:
+		lan_status.text = t
+
+
+## Immersive sticky fullscreen on phones: hide the status and navigation bars and let the
+## game draw into the notch / cutout. The HUD and menu stay inside the safe area.
+func _apply_fullscreen() -> void:
+	if OS.has_feature("mobile") or OS.has_feature("android"):
+		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_FULLSCREEN)
+		DisplayServer.screen_set_orientation(DisplayServer.SCREEN_SENSOR_LANDSCAPE)
 
 
 func is_player_moving_fast() -> bool:
@@ -1081,8 +1113,8 @@ func _create_ui() -> void:
 	hit_marker.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(hit_marker)
 	_create_touch_controls(root)
-	get_viewport().size_changed.connect(func() -> void: layout_touch_controls(get_viewport().get_visible_rect().size))
-	layout_touch_controls(get_viewport().get_visible_rect().size)
+	get_viewport().size_changed.connect(func() -> void: _layout_overlays(get_viewport().get_visible_rect().size))
+	_layout_overlays(get_viewport().get_visible_rect().size)
 
 
 ## ---------------------------------------------------------------- touch HUD
@@ -1143,6 +1175,64 @@ func _button(parent: Control, label: String) -> Button:
 	b.add_theme_font_size_override("font_size", 23)
 	parent.add_child(b)
 	return b
+
+
+## Positions the HUD (and the intro / LAN menus) inside the display safe area so notches
+## and rounded corners never cover text or buttons. Touch controls are laid out too.
+func _layout_overlays(vp: Vector2) -> void:
+	layout_hud(vp)
+	layout_touch_controls(vp)
+	_layout_menu_safe(vp)
+
+
+## Insets: left, right, top, bottom in viewport units.
+func _safe_insets(vp: Vector2) -> Vector4:
+	var m := _safe_margins(vp)
+	# _safe_margins historically returned (left, right, bottom). Recover the top too.
+	var top := 0.0
+	if DisplayServer.get_name() != "headless" and is_mobile:
+		var win := Vector2(DisplayServer.window_get_size())
+		var sa := DisplayServer.get_display_safe_area()
+		if win.x > 0.0 and sa.size.x > 0:
+			var k := vp.x / win.x
+			top = maxf(0.0, sa.position.y * k)
+	# A modest pad so labels never sit on a rounded corner even when the OS reports no inset.
+	var pad := 12.0 if is_mobile else 8.0
+	return Vector4(m.x + pad, m.y + pad, top + pad, m.z + pad)
+
+
+func layout_hud(vp: Vector2) -> void:
+	if hud == null:
+		return
+	var ins := _safe_insets(vp)
+	var s := clampf(vp.y / 720.0, 0.85, 1.55)
+	hud.position = Vector2(ins.x + 8.0, ins.z + 4.0)
+	health_label.position = Vector2(ins.x + 8.0, ins.z + 42.0 * s)
+	weapon_label.position = Vector2(ins.x + 8.0, ins.z + 82.0 * s)
+	status.position = Vector2(ins.x + 8.0, ins.z + 160.0 * s)
+	var right := ins.y
+	var top := ins.z
+	alive_label.position = Vector2(-215.0 - right, 8.0 + top)
+	minimap.position = Vector2(-195.0 - right, 46.0 + top)
+	zone_label.position = Vector2(-560.0 - right, 230.0 + top)
+	kill_feed.position = Vector2(-260.0, 46.0 + top)
+	pickup_label.position = Vector2(-400.0, -300.0 - ins.w)
+
+
+func _layout_menu_safe(vp: Vector2) -> void:
+	var ins := _safe_insets(vp)
+	if intro_layout != null:
+		intro_layout.offset_left = maxf(36.0, ins.x + 24.0)
+		intro_layout.offset_right = -maxf(36.0, ins.y + 24.0)
+		intro_layout.offset_top = maxf(12.0, ins.z + 8.0)
+		intro_layout.offset_bottom = -maxf(12.0, ins.w + 8.0)
+	if lan_panel != null:
+		for c in lan_panel.get_children():
+			if c is Control and c.anchors_preset == Control.PRESET_FULL_RECT:
+				c.offset_left = ins.x
+				c.offset_right = -ins.y
+				c.offset_top = ins.z
+				c.offset_bottom = -ins.w
 
 
 ## Thumb-reachable layout for any screen: buttons fan out around FIRE in the bottom-right
@@ -1696,28 +1786,35 @@ func _create_hero_intro() -> void:
 	intro_overlay.theme = _make_theme()
 	intro_overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	layer.add_child(intro_overlay)
+	var scroller := ScrollContainer.new()
+	scroller.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	scroller.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroller.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_SHOW_NEVER
+	scroller.offset_left = 65
+	scroller.offset_right = -65
+	scroller.offset_top = 16
+	scroller.offset_bottom = -16
+	intro_overlay.add_child(scroller)
 	var layout := HBoxContainer.new()
-	layout.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	layout.add_theme_constant_override("separation", 38)
-	layout.offset_left = 65
-	layout.offset_right = -65
-	layout.offset_top = 22
-	layout.offset_bottom = -22
-	intro_overlay.add_child(layout)
+	layout.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	layout.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	layout.add_theme_constant_override("separation", 28)
+	scroller.add_child(layout)
 	var portrait := TextureRect.new()
 	portrait.texture = load("res://assets/khaled_portrait.jpg")
-	portrait.custom_minimum_size = Vector2(330, 440)
+	portrait.custom_minimum_size = Vector2(240, 300)
 	portrait.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	portrait.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	portrait.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	layout.add_child(portrait)
 	var content := VBoxContainer.new()
 	content.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	content.alignment = BoxContainer.ALIGNMENT_CENTER
-	content.add_theme_constant_override("separation", 5)
+	content.add_theme_constant_override("separation", 3)
 	layout.add_child(content)
 	var brand := Label.new()
 	brand.text = "حَرَق  HARAQ"
-	brand.add_theme_font_size_override("font_size", 60)
+	brand.add_theme_font_size_override("font_size", 48)
 	brand.add_theme_color_override("font_color", EMBER)
 	content.add_child(brand)
 	var title := Label.new()
@@ -1802,25 +1899,26 @@ func _create_hero_intro() -> void:
 	mrow.add_child(sfx_slider)
 	audio.play_music("music_menu")
 	var start := Button.new()
-	start.text = "ابدأ المهمة  |  START MISSION"
-	start.custom_minimum_size = Vector2(420, 70)
+	start.name = "StartButton"
+	start.text = "العب الآن  |  PLAY"
+	start.custom_minimum_size = Vector2(500, 72)
 	start.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
-	start.add_theme_font_size_override("font_size", 28)
-	start.add_theme_stylebox_override("normal", _style(Color(EMBER, 0.85), BRASS))
-	var srow := HBoxContainer.new()
-	srow.add_theme_constant_override("separation", 14)
-	content.add_child(srow)
-	start.reparent(srow)
+	start.add_theme_font_size_override("font_size", 30)
+	start.add_theme_stylebox_override("normal", _style(Color(EMBER, 0.9), BRASS))
 	start.pressed.connect(_start_hero_mission)
+	content.add_child(start)
 	var lan := Button.new()
 	lan.name = "LanButton"
-	lan.text = "لعب جماعي (واي فاي)  |  LAN"
-	lan.custom_minimum_size = Vector2(330, 70)
-	lan.add_theme_font_size_override("font_size", 24)
-	lan.add_theme_stylebox_override("normal", _style(Color(SEA, 0.9), BRASS))
-	srow.add_child(lan)
+	lan.text = "لعب جماعي على الواي فاي  |  LAN"
+	lan.custom_minimum_size = Vector2(400, 46)
+	lan.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	lan.add_theme_font_size_override("font_size", 18)
+	lan.add_theme_stylebox_override("normal", _style(Color(SEA, 0.7), BRASS))
 	lan.pressed.connect(open_lan_panel)
+	content.add_child(lan)
+	intro_layout = scroller
 	_create_lan_panel(layer)
+	_layout_overlays(get_viewport().get_visible_rect().size)
 
 
 # ------------------------------------------------------------------ LAN lobby (v0.7)
@@ -1874,7 +1972,7 @@ func _create_lan_panel(layer: CanvasLayer) -> void:
 	host_b.name = "HostButton"
 	host_b.pressed.connect(func() -> void:
 		audio.play("ui_click")
-		net.host(lan_name.text.strip_edges()))
+		_ensure_net().host(lan_name.text.strip_edges()))
 	var r2 := _lan_row(v)
 	lan_ip = LineEdit.new()
 	lan_ip.placeholder_text = "IP المستضيف  مثلاً 192.168.1.5"
@@ -1885,7 +1983,7 @@ func _create_lan_panel(layer: CanvasLayer) -> void:
 	join_b.name = "JoinButton"
 	join_b.pressed.connect(func() -> void:
 		audio.play("ui_click")
-		net.join(lan_ip.text, lan_name.text.strip_edges()))
+		_ensure_net().join(lan_ip.text, lan_name.text.strip_edges()))
 	_label(v, "ألعاب لقيتها على الشبكة  |  GAMES FOUND", 21, BRASS, true)
 	lan_hosts = VBoxContainer.new()
 	lan_hosts.alignment = BoxContainer.ALIGNMENT_CENTER
@@ -1898,21 +1996,22 @@ func _create_lan_panel(layer: CanvasLayer) -> void:
 	lan_start.name = "LanStart"
 	lan_start.pressed.connect(func() -> void:
 		audio.play("ui_click")
-		net.start_match())
+		if net != null:
+			net.start_match())
 	var back := _lan_button(r3, "رجوع  |  BACK", 220, Color(INK, 0.6))
 	back.pressed.connect(func() -> void:
 		audio.play("ui_click")
-		net.leave()
-		net.stop_discovery()
+		if net != null:
+			net.leave()
+			net.stop_discovery()
 		lan_panel.visible = false)
-	net.lobby_changed.connect(_refresh_lan)
-	net.hosts_changed.connect(_refresh_lan_hosts)
-	net.status_changed.connect(func(t: String) -> void: lan_status.text = t)
+	# Signals are hooked in _ensure_net() the first time the player opens this panel.
 	_refresh_lan()
 
 
 func open_lan_panel() -> void:
 	audio.play("ui_click")
+	_ensure_net()
 	lan_panel.visible = true
 	net.start_discovery()
 	_refresh_lan()
@@ -1921,6 +2020,11 @@ func open_lan_panel() -> void:
 
 func _refresh_lan() -> void:
 	if lan_panel == null:
+		return
+	if net == null:
+		lan_players.text = ""
+		if lan_start != null:
+			lan_start.visible = false
 		return
 	var names: PackedStringArray = []
 	var ids: Array = net.players.keys()

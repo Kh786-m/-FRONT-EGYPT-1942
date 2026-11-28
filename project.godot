@@ -3,16 +3,17 @@ config_version=5
 [application]
 config/name="HARAQ - WAR FRONT: EGYPT 1942"
 run/main_scene="res://scenes/main.tscn"
-config/version="0.7.0"
+config/version="0.7.1"
 config/icon="res://assets/icon.png"
 config/features=PackedStringArray("4.3", "GL Compatibility")
 
 [display]
 window/size/viewport_width=1280
 window/size/viewport_height=720
+window/size/mode=3
 window/stretch/mode="canvas_items"
 window/stretch/aspect="expand"
-window/handheld/orientation=1
+window/handheld/orientation=4
 
 [rendering]
 renderer/rendering_method="gl_compatibility"

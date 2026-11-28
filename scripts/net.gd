@@ -103,6 +103,15 @@ func is_client() -> bool:
 	return mode == "client"
 
 
+## True only after host(), join() or start_discovery() has opened a socket.
+func has_open_sockets() -> bool:
+	if _listen != null or _bcast != null:
+		return true
+	if mode != "" and multiplayer.multiplayer_peer != null and not (multiplayer.multiplayer_peer is OfflineMultiplayerPeer):
+		return true
+	return false
+
+
 func my_id() -> int:
 	return multiplayer.get_unique_id() if mode != "" else 1
 

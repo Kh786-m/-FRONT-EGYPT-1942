@@ -36,6 +36,9 @@ func _ready():
 	game = load("res://scenes/main.tscn").instantiate()
 	add_child(game)
 	await frames(5)
+	check(game.net == null and game.get_node_or_null("Net") == null, "booting the menu never creates Net (no sockets)")
+	var start0 = game.intro_overlay.find_child("StartButton", true, false) if game.intro_overlay else null
+	check(start0 != null and game.intro_overlay.visible, "the menu is up with a PLAY button before anything is started")
 	game._start_hero_mission()
 	await frames(2)
 	_freeze_zone()
@@ -48,6 +51,8 @@ func _ready():
 		await call("_audio_checks")
 	if has_method("_export_checks"):
 		call("_export_checks")
+	if has_method("_solo_and_fullscreen_checks"):
+		call("_solo_and_fullscreen_checks")
 	DirAccess.remove_absolute(ProjectSettings.globalize_path("user://settings.cfg"))
 	print("RESULT passes=%d fails=%d" % [passes, fails])
 	get_tree().quit(1 if fails > 0 else 0)
@@ -299,3 +304,49 @@ func _export_checks() -> void:
 	check(wf.contains("haraq-debug-apk") and wf.contains("\n  android:"), "APK job still there")
 	var doc := FileAccess.get_file_as_string("res://RELEASE_SIGNING_AR.md")
 	check(doc.contains("Play Console") and doc.contains("haraq-release-aab"), "Arabic guide covers the AAB + Play Console steps")
+
+# ------------------------------------------------------------------ solo-first + fullscreen (v0.7.1)
+func _solo_and_fullscreen_checks() -> void:
+	# The net node must not exist until the LAN panel is opened.
+	check(game.net == null, "solo boot does not create the Net node")
+	check(game.get_node_or_null("Net") == null, "no Net child in the tree on the menu")
+	var start: Button = null
+	var lan: Button = null
+	if game.intro_overlay != null:
+		start = game.intro_overlay.find_child("StartButton", true, false)
+		lan = game.intro_overlay.find_child("LanButton", true, false)
+	check(start != null and lan != null, "menu has PLAY and a secondary LAN button")
+	if start != null and lan != null:
+		check(start.custom_minimum_size.y > lan.custom_minimum_size.y and start.custom_minimum_size.x >= lan.custom_minimum_size.x, "PLAY is the big primary button (%.0fx%.0f vs LAN %.0fx%.0f)" % [start.custom_minimum_size.x, start.custom_minimum_size.y, lan.custom_minimum_size.x, lan.custom_minimum_size.y])
+		check(start.text.contains("العب") or start.text.contains("PLAY") or start.text.contains("ابدأ"), "primary button starts a solo match (%s)" % start.text)
+		check(lan.text.contains("واي فاي") and not lan.text.contains("ابدأ المهمة"), "LAN is clearly a secondary Wi-Fi multiplayer action (%s)" % lan.text)
+	# Starting the mission (already done in _ready) must not open sockets.
+	check(game.state == game.GameState.PLAYING, "mission is running (solo, started from the test harness)")
+	check(game.net == null and game.get_node_or_null("Net") == null, "starting a solo match still does not create Net or open sockets")
+	# Opening the LAN panel is what constructs Net and starts discovery.
+	# We do not actually bind in this check beyond constructing — open + leave.
+	# Skip live bind here so we don't fight test_net; just assert the hook exists.
+	check(game.has_method("open_lan_panel") and game.has_method("_ensure_net") and game.has_method("_apply_fullscreen"), "solo/LAN/fullscreen helpers exist")
+	# Project + export flags for true fullscreen on Android.
+	var ps_mode := int(ProjectSettings.get_setting("display/window/size/mode"))
+	var ps_aspect := str(ProjectSettings.get_setting("display/window/stretch/aspect"))
+	var ps_stretch := str(ProjectSettings.get_setting("display/window/stretch/mode"))
+	var ps_ori := int(ProjectSettings.get_setting("display/window/handheld/orientation"))
+	check(ps_mode == 3, "display/window/size/mode is FULLSCREEN (%d)" % ps_mode)
+	check(ps_aspect == "expand" and ps_stretch == "canvas_items", "canvas stretch is canvas_items/expand (no black bars) — %s/%s" % [ps_stretch, ps_aspect])
+	check(ps_ori == 4, "handheld orientation is SENSOR_LANDSCAPE (%d)" % ps_ori)
+	var cfg := ConfigFile.new()
+	cfg.load("res://export_presets.cfg")
+	for i in [0, 1]:
+		var sec := "preset.%d.options" % i
+		if not cfg.has_section(sec):
+			continue
+		check(bool(cfg.get_value(sec, "screen/immersive_mode")), "preset %d has immersive_mode=true" % i)
+		check(int(cfg.get_value(sec, "screen/orientation", -1)) == 4, "preset %d orientation is sensor landscape" % i)
+		check(int(cfg.get_value(sec, "version/code")) == 8 and str(cfg.get_value(sec, "version/name")) == "0.7.1", "preset %d is version 0.7.1 / code 8" % i)
+	check(str(ProjectSettings.get_setting("application/config/version")) == "0.7.1", "project version is 0.7.1")
+	# HUD stays inside the viewport at a very wide 20:9 size.
+	game.is_mobile = true
+	game.layout_hud(Vector2(2400, 1080))
+	check(game.hud.position.x >= 0 and game.hud.position.y >= 0, "HUD title is inside the screen at 2400x1080")
+	check(game.minimap.position.x + game.minimap.size.x <= 0, "minimap stays in the top-right (anchored) at 2400x1080")

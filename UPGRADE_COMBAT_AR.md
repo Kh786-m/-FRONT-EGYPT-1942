@@ -16,6 +16,11 @@
 ## الاستخدام
 افتح مجلد المشروع الذي يحتوي `project.godot` في Godot 4.3 ثم شغّل المشهد. يمكن استخدام ملف `.github/workflows/android-apk.yml` لبناء APK على GitHub Actions بعد رفع **محتويات المشروع** إلى جذر مستودع جديد.
 
+## Changelog v0.7.1
+- زرار البداية الكبير بيبدأ ماتش فردي فورًا. اللعب الجماعي اتنقل لزرار ثانوي («لعب جماعي على الواي فاي»). `Net` بيتبني عند فتح اللوبي بس (`_ensure_net()`)، فالفردي مش بيفتح سوكتات.
+- شاشة كاملة على أندرويد: `display/window/size/mode=fullscreen`، `handheld/orientation=sensor_landscape`، `screen/immersive_mode=true` في الـpreset الاتنين، والـstretch `canvas_items` / `expand`. الـHUD والقائمة بيتظبطوا جوه الـsafe area (`layout_hud` / `_layout_menu_safe`).
+- `version/code` = 8، `config/version` = 0.7.1.
+
 ## Changelog v0.7.0
 - جنود بهيكل عظمي (`scripts/soldier_rig.gd`): 18 عضمة، Mesh متسلّخ واحد لكل مظهر، AnimationTree (مشي/جري/تصويب/ضرب/تلقيم/إصابة/موت)، IK للأيدي، LOD للأنيميشن. الجنود ما بقوش يحتاجوا `_legs`؛ الحاجات اللي بتعتمد على `_gun_holder` والفلاش لسه شغالة (الفلاش متعلّق بعظمة السلاح).
 - صوت مسجّل CC0 للأسلحة والانفجار والخطوات والرياح والموج (`tools/import_recordings.py`، المصادر في CREDITS.md). `gen_audio.py` مابقاش بيمسحهم إلا بـ`--synthetic`.
